@@ -24,12 +24,25 @@ end
 
 -- Safely handles spawning via standard Luanti Mobs Redo API fallback if available
 local function safe_spawn_mob(pos, mob_name)
+    -- Method 1: Check if 'mobs' API is active and use its registration allocator
     if mobs and mobs.spawn_mob then
-        -- Mobs Redo api handles node checks and registers them properly to the engine
-        return mobs:spawn_mob(pos, mob_name)
-    else
-        return minetest.add_entity(pos, mob_name)
+        local obj = mobs:spawn_mob(pos, mob_name)
+        if obj then return obj end
     end
+
+    -- Method 2: Fallback to direct engine insertion if custom mod handles instantiation
+    local obj = minetest.add_entity(pos, mob_name)
+    if obj then
+        local entity = obj:get_luaentity()
+        -- Immediately catch and eliminate fake "unknown" node allocations
+        if entity and (entity.name == "__builtin:unknown" or string.find(entity.name, "unknown")) then
+            obj:remove()
+            return nil
+        end
+        return obj
+    end
+
+    return nil
 end
 
 -- The main spawner logic function
@@ -53,14 +66,14 @@ local function run_spawner_logic(pos, elapsed)
         end
     end
 
-    -- 2. Scan a wider area to accurately count existing mobs (so walking away 2 blocks doesn't break capacity)
+    -- 2. Scan a wider area to accurately count existing mobs
     local entities = minetest.get_objects_inside_radius(pos, radius + 15)
     local current_mob_count = 0
     local spawned_entities = {}
 
     for _, obj in ipairs(entities) do
         local luaentity = obj:get_luaentity()
-        -- Ensure it's a valid mob matching our config ID string
+        -- Ensure compatibility with nested sub-mod metadata names
         if luaentity and (luaentity.name == mob_to_spawn or luaentity.mob_name == mob_to_spawn) then
             current_mob_count = current_mob_count + 1
             table.insert(spawned_entities, obj)
@@ -71,13 +84,11 @@ local function run_spawner_logic(pos, elapsed)
     if player_found then
         local time_entered = meta:get_int("time_entered") or 0
         
-        -- Only step time up if we actually need to spawn things
         if current_mob_count < max_count then
             time_entered = time_entered + 1 
             meta:set_int("time_entered", time_entered)
 
             if time_entered >= spawn_delay then
-                -- Spawn exactly what is missing to hit the cap, nothing more
                 local spawn_amt = max_count - current_mob_count
                 local actually_spawned = 0
                 
@@ -87,7 +98,6 @@ local function run_spawner_logic(pos, elapsed)
                         y = pos.y + 1, 
                         z = pos.z + math.random(-2, 2)
                     }
-                    -- Double check node is walk-through before forcing a spawn
                     local node = minetest.get_node(spawn_pos)
                     if node and minetest.registered_nodes[node.name] and not minetest.registered_nodes[node.name].walkable then
                         local obj = safe_spawn_mob(spawn_pos, mob_to_spawn)
@@ -98,18 +108,14 @@ local function run_spawner_logic(pos, elapsed)
                 if actually_spawned > 0 then
                     minetest.sound_play("mobs_growl", {pos = pos, gain = 0.8, max_hear_distance = radius * 1.5})
                 end
-                -- Reset timing clock loop for subsequent checks if needed later
                 meta:set_int("time_entered", 0)
             end
         else
-            -- Already at or over cap! Freeze timing steps
             meta:set_int("time_entered", 0)
         end
     else
-        -- Player left the area!
         meta:set_int("time_entered", 0)
 
-        -- Clear out mobs ONLY if the toggle option is turned on
         if do_despawn and current_mob_count > 0 then
             for _, mob_obj in ipairs(spawned_entities) do
                 mob_obj:remove()
