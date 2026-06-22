@@ -8,7 +8,7 @@ minetest.register_privilege("dungeon", {
 local function get_dungeon_formspec(meta)
     local mob = meta:get_string("mob") or "mobs_monster:zombie"
     local radius = meta:get_int("radius") or 10
-    local count = meta:get_int;("count") or 3
+    local count = meta:get_int("count") or 3
     local delay = meta:get_int("delay") or 5 
     local despawn = meta:get_string("despawn") or "true"
 
